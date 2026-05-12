@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	authrelay "github.com/bloonio/auth-relay-client-go"
+	authrelay "github.com/Bloonio/bloonio_auth_relay_client_go"
 )
 
 func main() {

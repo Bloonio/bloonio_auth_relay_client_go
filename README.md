@@ -17,7 +17,7 @@ library.
 ## Install
 
 ```bash
-go get github.com/bloonio/auth-relay-client-go
+go get github.com/Bloonio/bloonio_auth_relay_client_go
 ```
 
 Requires Go 1.22+.
@@ -32,7 +32,7 @@ import (
     "fmt"
     "log"
 
-    authrelay "github.com/bloonio/auth-relay-client-go"
+    authrelay "github.com/Bloonio/bloonio_auth_relay_client_go"
 )
 
 func main() {
