@@ -117,8 +117,8 @@ const (
 )
 
 // QRPollState is the discriminator returned by /qr-login/poll. The
-// `Approved` case is terminal and carries the LOGIN token bundle in
-// the response data; `Pending` and `Scanned` mean keep polling.
+// `Approved` case is terminal and names who approved (see
+// QRPollResult); `Pending` and `Scanned` mean keep polling.
 type QRPollState string
 
 const (

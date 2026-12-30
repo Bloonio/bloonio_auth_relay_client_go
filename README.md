@@ -145,9 +145,22 @@ switch {
 case poll.Status == 410:
     // session expired or bad token — regenerate
 case poll.State == authrelay.QRPollApproved:
-    // poll.AccessToken / poll.RefreshToken are populated
+    // poll.RelayUserLinkedID: the person who approved
+    // poll.TenantSysUserID:   the account they chose on the phone, if any
 }
 ```
+
+An approved poll returns no access or refresh token: your backend
+opens its own session. Before it does, on the server:
+
+1. Look up your own active accounts linked to `poll.RelayUserLinkedID`.
+2. If `poll.TenantSysUserID` is set, keep only the account with that id.
+3. Open the session only if exactly one account is left. Refuse when
+   there is none; when there are several, no account was chosen on the
+   phone, so ask the user to scan again.
+
+Open the session from the result of your own `QRPoll` call, never from
+a status the browser reports.
 
 ## Passkey enrollment
 
