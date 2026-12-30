@@ -41,19 +41,27 @@ type QRInitiateResult struct {
 // QRPollResult is the SDK-side wrapper around /qr-login/poll. Status
 // carries the HTTP status (200 or 410). Data is nil on 410 (session
 // expired / consumed / bad token — drop and regenerate). Otherwise
-// State is one of pending / scanned / approved; on approved, the
-// LOGIN bundle fields are populated.
+// State is one of pending / scanned / approved. On approved,
+// RelayUserLinkedID names the person who approved and TenantSysUserID,
+// when set, the account they chose on the phone. The relay returns no
+// tokens on a poll: your backend opens its own session.
 type QRPollResult struct {
 	Status int             `json:"-"`
 	State  QRPollState     `json:"status"`
 	Raw    json.RawMessage `json:"-"` // full payload for fields not on the typed surface
 
-	// Populated only when State == QRPollApproved
+	// Populated only when State == QRPollApproved. A relay poll sets
+	// RelayUserLinkedID and, when an account was chosen on the phone,
+	// TenantSysUserID. It does not set the token, expiry and
+	// fingerprint fields, which are kept so existing code compiles.
 	AccessToken         string `json:"access_token,omitempty"`
 	RefreshToken        string `json:"refresh_token,omitempty"`
 	RelayUserLinkedID   string `json:"relay_user_linked_id,omitempty"`
 	ExpiresAt           string `json:"expires_at,omitempty"`
 	SessionFingerprint  string `json:"session_fingerprint,omitempty"`
+	// TenantSysUserID is your own id of the account chosen on the
+	// phone. Empty when no account was chosen there.
+	TenantSysUserID string `json:"tenant_sys_user_id,omitempty"`
 }
 
 // PasskeyItem is one row in the user's enrolled passkey list. Returned

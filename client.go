@@ -44,14 +44,26 @@ const (
 	defaultUserAgent      = "bloonio-auth-relay-client-go/0.1.0"
 	defaultRequestTimeout = 10 * time.Second
 	defaultPathPrefix     = "/api/v1/relay"
+
+	// maxResponseBytes caps how much of a response body the SDK reads
+	// into memory. Larger responses fail with ErrResponseTooLarge.
+	maxResponseBytes = 1 << 20 // 1 MiB
 )
 
 // Settings configures a Client. BaseURL, TenantID, and TenantSecret are
 // required; everything else has sensible defaults.
 type Settings struct {
 	// BaseURL is the relay's origin, e.g. "https://auth-relay.bloonio.com".
-	// Trailing slashes are normalized.
+	// Trailing slashes are normalized. The scheme must be https; plain
+	// http is accepted only for localhost, 127.0.0.1 and ::1, or with
+	// AllowInsecureHTTP.
 	BaseURL string
+
+	// AllowInsecureHTTP accepts a plain http BaseURL for any host. Over
+	// http the signature headers, poll tokens and response data travel
+	// unencrypted, so set it only for a relay reached over a private
+	// network you trust. It admits no scheme other than http.
+	AllowInsecureHTTP bool
 
 	// TenantID identifies your Application on the relay.
 	TenantID string
@@ -66,8 +78,12 @@ type Settings struct {
 	PathPrefix string
 
 	// HTTPClient overrides the underlying *http.Client. Defaults to a
-	// fresh client with RequestTimeout set on its Timeout field. Inject
-	// your own to share connection pools or add tracing.
+	// fresh client with RequestTimeout set on its Timeout field that
+	// does not follow redirects. Inject your own to share connection
+	// pools or add tracing. A client you supply is used as is: unless
+	// its CheckRedirect returns http.ErrUseLastResponse it follows
+	// redirects and re-sends the signature and poll-token headers to
+	// the redirect target.
 	HTTPClient *http.Client
 
 	// RequestTimeout bounds each call's wall-clock duration. Ignored if
@@ -112,6 +128,9 @@ func NewClient(s Settings) (*Client, error) {
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return nil, fmt.Errorf("authrelay: Settings.BaseURL %q is not a valid absolute URL", s.BaseURL)
 	}
+	if err := checkBaseURLScheme(parsed, s.AllowInsecureHTTP); err != nil {
+		return nil, err
+	}
 
 	prefix := s.PathPrefix
 	if prefix == "" {
@@ -128,7 +147,14 @@ func NewClient(s Settings) (*Client, error) {
 		if timeout <= 0 {
 			timeout = defaultRequestTimeout
 		}
-		httpClient = &http.Client{Timeout: timeout}
+		httpClient = &http.Client{
+			Timeout: timeout,
+			// Following a redirect would re-send the signature and
+			// poll-token headers to whatever host it points at.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 
 	ua := s.UserAgent
@@ -150,6 +176,32 @@ func NewClient(s Settings) (*Client, error) {
 		httpClient:   httpClient,
 		clock:        clock,
 	}, nil
+}
+
+// checkBaseURLScheme requires https. Plain http passes only for a
+// loopback host or when the caller opted in with AllowInsecureHTTP.
+func checkBaseURLScheme(u *url.URL, allowInsecureHTTP bool) error {
+	switch u.Scheme { // url.Parse lower-cases the scheme
+	case "https":
+		return nil
+	case "http":
+		if allowInsecureHTTP || isLoopbackHost(u.Hostname()) {
+			return nil
+		}
+		return fmt.Errorf("authrelay: Settings.BaseURL must use https for host %q (plain http is accepted only for localhost, 127.0.0.1 and ::1, or with Settings.AllowInsecureHTTP)", u.Hostname())
+	default:
+		return fmt.Errorf("authrelay: Settings.BaseURL has unsupported scheme %q, use https", u.Scheme)
+	}
+}
+
+// isLoopbackHost reports whether host (no port, no brackets) is one of
+// the names accepted for plain http.
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // TenantID returns the configured tenant identifier. Useful for log
@@ -198,12 +250,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := readBody(resp)
 	if err != nil {
-		return fmt.Errorf("authrelay: read response: %w", err)
+		return err
 	}
 
-	if resp.StatusCode >= 400 {
+	// 3xx included: a redirect that was not followed is not a result.
+	if resp.StatusCode >= 300 {
 		return relayErrorFrom(resp.StatusCode, raw)
 	}
 
@@ -225,6 +278,19 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		return fmt.Errorf("authrelay: decode data into %T: %w", out, err)
 	}
 	return nil
+}
+
+// readBody reads a response body up to maxResponseBytes, so that a
+// response of any size cannot exhaust memory.
+func readBody(resp *http.Response) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("authrelay: read response: %w", err)
+	}
+	if len(raw) > maxResponseBytes {
+		return nil, ErrResponseTooLarge
+	}
+	return raw, nil
 }
 
 // send is the low-level network call. It signs the request and returns
@@ -314,6 +380,9 @@ func relayErrorFrom(status int, raw []byte) error {
 		case env.Detail != "":
 			re.Message = env.Detail
 		}
+	}
+	if re.Message == "" && status >= 300 && status < 400 {
+		re.Message = "redirect not followed"
 	}
 	if re.Message == "" {
 		re.Message = string(bytes.TrimSpace(raw))

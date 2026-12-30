@@ -75,6 +75,7 @@ go run ./examples/quickstart
 | Pairing (consumer authenticator) | `PreparePairing`, `RevokePairing`, `DispatchPairInitiate` |
 | Sudo approval push | `SendAuthChallenge`, `DispatchSudo` |
 | Passive notification push | `SendSecurityAlert` |
+| Approval outcome verification | `VerifyOutcome`, `VerifyAndDecodeOutcome` |
 | Webhook verification | `VerifyRequest`, `VerifyAndDecode` |
 
 Every method takes a `context.Context` first arg and returns
@@ -99,12 +100,26 @@ Optional fields:
 | Field | Default | When to set it |
 | --- | --- | --- |
 | `PathPrefix` | `/api/v1/relay` | Custom relay deployment |
-| `HTTPClient` | fresh `*http.Client` | Share connection pools / add tracing |
+| `AllowInsecureHTTP` | `false` | Relay reached over plain http on a private network you trust |
+| `HTTPClient` | fresh `*http.Client`, redirects off | Share connection pools / add tracing |
 | `RequestTimeout` | 10s | Override default per-call timeout |
 | `UserAgent` | `bloonio-auth-relay-client-go/<v>` | Identify your service to the relay |
 | `Clock` | `time.Now` | Inject a fixed clock in tests |
 
 The client is safe for concurrent use across goroutines.
+
+### Transport
+
+- `BaseURL` must be `https`. Plain `http` is accepted only for
+  `localhost`, `127.0.0.1` and `::1`, or for any host when
+  `AllowInsecureHTTP` is set. No other scheme is accepted.
+- The default client does not follow redirects: a 3xx comes back as
+  `*Error`. A client you pass in `HTTPClient` is used as is, so set its
+  `CheckRedirect` to return `http.ErrUseLastResponse`; otherwise it
+  follows redirects and re-sends the signature and poll-token headers
+  to the redirect target.
+- At most 1 MiB of a response body is read. A larger response fails
+  with `authrelay.ErrResponseTooLarge`.
 
 ## QR-login
 
@@ -130,9 +145,22 @@ switch {
 case poll.Status == 410:
     // session expired or bad token — regenerate
 case poll.State == authrelay.QRPollApproved:
-    // poll.AccessToken / poll.RefreshToken are populated
+    // poll.RelayUserLinkedID: the person who approved
+    // poll.TenantSysUserID:   the account they chose on the phone, if any
 }
 ```
+
+An approved poll returns no access or refresh token: your backend
+opens its own session. Before it does, on the server:
+
+1. Look up your own active accounts linked to `poll.RelayUserLinkedID`.
+2. If `poll.TenantSysUserID` is set, keep only the account with that id.
+3. Open the session only if exactly one account is left. Refuse when
+   there is none; when there are several, no account was chosen on the
+   phone, so ask the user to scan again.
+
+Open the session from the result of your own `QRPoll` call, never from
+a status the browser reports.
 
 ## Passkey enrollment
 
@@ -157,24 +185,52 @@ result, err := client.WebauthnRegisterVerify(ctx, authrelay.WebauthnRegisterVeri
 
 ## Webhook verification
 
-When the relay delivers a callback to your tenant, sign the body the
-same way you signed your outbound calls — with your tenant_secret.
-The SDK's verifier is constant-time and enforces a 5-minute skew
-window by default.
+Callbacks the relay delivers to your tenant are signed the same way
+as your outbound calls, with your tenant_secret. The SDK's verifier
+is constant-time and enforces a 5-minute skew window by default.
+
+### Approval outcomes
+
+A dispatched approval is answered with one POST to the validate or
+the reject callback URL you gave at dispatch time. The body carries
+`event_id`, `decision` (`approved` or `rejected`), `decided_at`,
+`decided_by_relay_user_linked_id`, `outcome_signature` and
+`on_validate_data` or `on_reject_data`. It has no `type` field: use
+`VerifyOutcome`, which also refuses a body whose decision is not the
+one the route expects.
 
 ```go
-http.HandleFunc("/relay-callbacks/qr-login", func(w http.ResponseWriter, r *http.Request) {
+// registered as the validate callback URL
+http.HandleFunc("/sudo-validated", func(w http.ResponseWriter, r *http.Request) {
     body, _ := io.ReadAll(r.Body)
-    evt, err := client.VerifyRequest(r, body, time.Time{}, 0)
+    evt, err := client.VerifyOutcome(r, body, authrelay.OutcomeApproved)
     if err != nil {
-        // ErrVerifyStale or ErrVerifyFailed — drop with 401
-        http.Error(w, "bad signature", http.StatusUnauthorized)
+        // ErrVerifyStale, ErrVerifyFailed or ErrOutcomeDecision — do not act
+        http.Error(w, "refused", http.StatusUnauthorized)
         return
     }
     // idempotent: short-circuit if you've already processed evt.EventID
-    handleQRLogin(evt.Data)
+    markValidated(evt.EventID, evt.OnValidateData)
     w.WriteHeader(http.StatusOK)
 })
+// on the reject callback URL: client.VerifyOutcome(r, body, authrelay.OutcomeRejected)
+```
+
+### Other callbacks
+
+`VerifyRequest` checks the signature and timestamp of any other relay
+callback (for example `/relay-callbacks/pairing-completed`). It fills
+only the `CallbackEvent` fields the body carries; decode the raw body
+yourself for the rest. QR-login has no callback: its result comes
+from `QRPoll`.
+
+```go
+body, _ := io.ReadAll(r.Body)
+if _, err := client.VerifyRequest(r, body, time.Time{}, 0); err != nil {
+    // ErrVerifyStale or ErrVerifyFailed — drop with 401
+    http.Error(w, "bad signature", http.StatusUnauthorized)
+    return
+}
 ```
 
 ## Error handling

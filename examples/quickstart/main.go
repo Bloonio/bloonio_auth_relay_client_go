@@ -55,7 +55,7 @@ func main() {
 	case poll.Status == 410:
 		fmt.Println("poll status: expired (regenerate)")
 	case poll.State == authrelay.QRPollApproved:
-		fmt.Println("poll status: APPROVED — caller hydrates the LOGIN bundle here")
+		fmt.Println("poll status: APPROVED — caller opens its own session for the linked account here")
 	default:
 		fmt.Printf("poll status: %s (keep polling at ~1.5s intervals)\n", poll.State)
 	}

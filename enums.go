@@ -67,6 +67,15 @@ const (
 	InstructionExpired   InstructionStatus = "expired"
 )
 
+// OutcomeDecision is the decision carried by an approval outcome
+// callback (see OutcomeEvent).
+type OutcomeDecision string
+
+const (
+	OutcomeApproved OutcomeDecision = "approved"
+	OutcomeRejected OutcomeDecision = "rejected"
+)
+
 // DataType is the display-rendering hint for a ValidationField value.
 // The Flutter app reads this to format each field appropriately
 // (currency formatter, IBAN masking, datetime in local tz, etc.). Wire
@@ -108,8 +117,8 @@ const (
 )
 
 // QRPollState is the discriminator returned by /qr-login/poll. The
-// `Approved` case is terminal and carries the LOGIN token bundle in
-// the response data; `Pending` and `Scanned` mean keep polling.
+// `Approved` case is terminal and names who approved (see
+// QRPollResult); `Pending` and `Scanned` mean keep polling.
 type QRPollState string
 
 const (

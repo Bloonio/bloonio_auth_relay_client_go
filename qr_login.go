@@ -3,7 +3,6 @@ package authrelay
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/url"
 )
 
@@ -50,7 +49,7 @@ func (c *Client) QRPoll(ctx context.Context, in QRPollInput) (*QRPollResult, err
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := readBody(resp)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +57,7 @@ func (c *Client) QRPoll(ctx context.Context, in QRPollInput) (*QRPollResult, err
 	if resp.StatusCode == 410 {
 		return &QRPollResult{Status: 410, Raw: raw}, nil
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return nil, relayErrorFrom(resp.StatusCode, raw)
 	}
 
