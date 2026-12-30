@@ -99,12 +99,26 @@ Optional fields:
 | Field | Default | When to set it |
 | --- | --- | --- |
 | `PathPrefix` | `/api/v1/relay` | Custom relay deployment |
-| `HTTPClient` | fresh `*http.Client` | Share connection pools / add tracing |
+| `AllowInsecureHTTP` | `false` | Relay reached over plain http on a private network you trust |
+| `HTTPClient` | fresh `*http.Client`, redirects off | Share connection pools / add tracing |
 | `RequestTimeout` | 10s | Override default per-call timeout |
 | `UserAgent` | `bloonio-auth-relay-client-go/<v>` | Identify your service to the relay |
 | `Clock` | `time.Now` | Inject a fixed clock in tests |
 
 The client is safe for concurrent use across goroutines.
+
+### Transport
+
+- `BaseURL` must be `https`. Plain `http` is accepted only for
+  `localhost`, `127.0.0.1` and `::1`, or for any host when
+  `AllowInsecureHTTP` is set. No other scheme is accepted.
+- The default client does not follow redirects: a 3xx comes back as
+  `*Error`. A client you pass in `HTTPClient` is used as is, so set its
+  `CheckRedirect` to return `http.ErrUseLastResponse`; otherwise it
+  follows redirects and re-sends the signature and poll-token headers
+  to the redirect target.
+- At most 1 MiB of a response body is read. A larger response fails
+  with `authrelay.ErrResponseTooLarge`.
 
 ## QR-login
 
