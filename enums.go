@@ -67,6 +67,15 @@ const (
 	InstructionExpired   InstructionStatus = "expired"
 )
 
+// OutcomeDecision is the decision carried by an approval outcome
+// callback (see OutcomeEvent).
+type OutcomeDecision string
+
+const (
+	OutcomeApproved OutcomeDecision = "approved"
+	OutcomeRejected OutcomeDecision = "rejected"
+)
+
 // DataType is the display-rendering hint for a ValidationField value.
 // The Flutter app reads this to format each field appropriately
 // (currency formatter, IBAN masking, datetime in local tz, etc.). Wire
